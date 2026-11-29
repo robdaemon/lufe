@@ -8,6 +8,9 @@ package body Utf8_Piece_Tables is
 
    LF_Byte : constant Character := Character'Val (10);
 
+   function Decoded (Line : UTF_8_String) return Wide_Wide_String
+   is (WW.Decode (Line));
+
    ---------------------------------------------------------------------------
    --  UTF-8 at the byte level.  Character'Pos yields an Integer and Ada has
    --  no bit operations on Integer, so this goes through a modular type.
@@ -37,7 +40,7 @@ package body Utf8_Piece_Tables is
       end if;
    end Sequence_Length;
 
-   function Is_Valid_UTF_8 (Item : UTF_8_String) return Boolean is
+   function First_Invalid_Byte (Item : UTF_8_String) return Natural is
       Mask : constant array (1 .. 4) of Byte :=
         [2#0111_1111#, 2#0001_1111#, 2#0000_1111#, 2#0000_0111#];
       I    : Integer := Item'First;
@@ -46,11 +49,11 @@ package body Utf8_Piece_Tables is
       while I <= Item'Last loop
          N := Sequence_Length (Item (I));
          if N = 0 or else I + N - 1 > Item'Last then
-            return False;
+            return I;
          end if;
          for K in I + 1 .. I + N - 1 loop
             if not Is_Continuation (Item (K)) then
-               return False;
+               return I;
             end if;
          end loop;
          declare
@@ -65,13 +68,13 @@ package body Utf8_Piece_Tables is
               or else (N = 3 and then Code < 16#800#)
               or else (N = 4 and then Code < 16#1_0000#)
             then
-               return False;
+               return I;
             end if;
          end;
          I := @ + N;
       end loop;
-      return True;
-   end Is_Valid_UTF_8;
+      return 0;
+   end First_Invalid_Byte;
 
    function Count_Code_Points (S : String) return Natural is
       N : Natural := 0;
@@ -515,36 +518,106 @@ package body Utf8_Piece_Tables is
    procedure Line_Bounds
      (T : Table; Position : Positive; First : out Positive; Last : out Natural)
    is
-      Base   : Natural := 0;  --  code points before the current piece
-      Before : Natural := 0;  --  last break strictly before Position
-      After  : Natural := 0;  --  first break at or after Position
-   begin
-      Pieces : for P of T.Pieces loop
-         if P.Newlines > 0 then
-            declare
-               Bytes : constant UTF_8_String := Bytes_Of (T, P);
-               Index : Natural := Base;
-            begin
-               for B of Bytes loop
-                  if not Is_Continuation (B) then
-                     Index := @ + 1;
-                  end if;
-                  if B = LF_Byte then
-                     if Index < Position then
-                        Before := Index;
-                     else
-                        After := Index;
-                        exit Pieces;
-                     end if;
-                  end if;
-               end loop;
-            end;
-         end if;
-         Base := @ + P.Code_Points;
-      end loop Pieces;
+      Index  : Positive;
+      Offset : Natural;
 
-      First := Before + 1;
-      Last := (if After = 0 then T.Total else After);
+      --  Both halves measure the distance from Position to the nearest line
+      --  break and subtract, rather than recounting from the start of the
+      --  buffer: the work is proportional to the length of the line, not to
+      --  the offset into the file.  A piece with no break in it is skipped
+      --  in constant time because its code point count is already known.
+
+      function Line_Start return Positive is
+         Behind : Natural := 0;
+         K      : Integer := Index;
+      begin
+         while K >= T.Pieces.First_Index loop
+            declare
+               P    : constant Piece := T.Pieces.Element (K);
+               Upto : constant Natural :=
+                 (if K = Index then Offset else P.Code_Points);
+            begin
+               if P.Newlines = 0 then
+                  Behind := @ + Upto;
+               else
+                  declare
+                     B : Natural := Byte_Offset_In (T, P, Upto);
+                  begin
+                     while B > 0 loop
+                        declare
+                           Ch : constant Character :=
+                             Byte_At (T, P.Source, P.Start + B - 1);
+                        begin
+                           if Ch = LF_Byte then
+                              return Position - Behind;
+                           elsif not Is_Continuation (Ch) then
+                              Behind := @ + 1;
+                           end if;
+                        end;
+                        B := @ - 1;
+                     end loop;
+                  end;
+               end if;
+            end;
+            K := @ - 1;
+         end loop;
+         return Position - Behind;
+      end Line_Start;
+
+      function Line_End return Natural is
+         Ahead : Natural := 0;
+         K     : Integer := Index;
+      begin
+         while K <= T.Pieces.Last_Index loop
+            declare
+               P    : constant Piece := T.Pieces.Element (K);
+               From : constant Natural := (if K = Index then Offset else 0);
+            begin
+               if P.Newlines = 0 then
+                  Ahead := @ + (P.Code_Points - From);
+               else
+                  declare
+                     B : Natural := Byte_Offset_In (T, P, From);
+                  begin
+                     while B < P.Span loop
+                        declare
+                           Ch : constant Character :=
+                             Byte_At (T, P.Source, P.Start + B);
+                        begin
+                           if Ch = LF_Byte then
+                              return Position + Ahead;
+                           elsif not Is_Continuation (Ch) then
+                              Ahead := @ + 1;
+                           end if;
+                        end;
+                        B := @ + 1;
+                     end loop;
+                  end;
+               end if;
+            end;
+            K := @ + 1;
+         end loop;
+         return T.Total;
+      end Line_End;
+
+   begin
+      if T.Total = 0 then
+         First := 1;      --  one empty line
+         Last := 0;
+      elsif Position > T.Total then
+         --  One past the end: scan back from the very last byte.  If that
+         --  byte is a break the scan stops at once and the line is empty;
+         --  if it is not, this is the tail of the last line and the scan
+         --  finds that line's start.
+         Index := T.Pieces.Last_Index;
+         Offset := T.Pieces.Last_Element.Code_Points;
+         First := Line_Start;
+         Last := T.Total;
+      else
+         Locate (T, Position, Index, Offset);
+         First := Line_Start;
+         Last := Line_End;
+      end if;
    end Line_Bounds;
 
    ---------------------------------------------------------------------------
@@ -584,23 +657,61 @@ package body Utf8_Piece_Tables is
         - 1;
    end Previous_Cluster;
 
-   function Cluster_Count (T : Table) return Natural is
-      Total    : Natural := 0;
-      Position : Positive := 1;
-      First    : Positive;
-      Last     : Natural;
+   procedure Iterate_Lines
+     (T : Table; From : Positive := 1; To : Positive := Positive'Last)
+   is
+      Number  : Positive := 1;
+      Current : SU.Unbounded_String;
+      Stopped : Boolean := False;
    begin
-      while Position <= T.Total loop
-         Line_Bounds (T, Position, First, Last);
-         Total := @ + Uax29.Cluster_Count (Slice (T, First, Last));
-         Position := Last + 1;
-      end loop;
+      Walk : for P of T.Pieces loop
+         for Offset in 0 .. P.Span - 1 loop
+            declare
+               Ch : constant Character :=
+                 Byte_At (T, P.Source, P.Start + Offset);
+            begin
+               SU.Append (Current, Ch);
+               if Ch = LF_Byte then
+                  if Number >= From then
+                     Visit (Number, SU.To_String (Current));
+                  end if;
+                  if Number >= To then
+                     Stopped := True;
+                     exit Walk;
+                  end if;
+                  Number := @ + 1;
+                  Current := SU.Null_Unbounded_String;
+               end if;
+            end;
+         end loop;
+      end loop Walk;
+
+      --  The last line: whatever follows the final break, or the empty line
+      --  that a buffer ending in one still has. Line_Count counts it.
+      if not Stopped and then Number in From .. To then
+         Visit (Number, SU.To_String (Current));
+      end if;
+   end Iterate_Lines;
+
+   function Cluster_Count (T : Table) return Natural is
+      Total : Natural := 0;
+      procedure Count (Number : Positive; Line : UTF_8_String) is
+         pragma Unreferenced (Number);
+      begin
+         Total := @ + Uax29.Cluster_Count (Decoded (Line));
+      end Count;
+      procedure Count_Lines is new Iterate_Lines (Count);
+   begin
+      Count_Lines (T);
       return Total;
    end Cluster_Count;
 
    ---------------------------------------------------------------------------
    --  Diagnostics
    ---------------------------------------------------------------------------
+
+   function Stored_Bytes (T : Table) return Natural
+   is (SU.Length (T.Original) + SU.Length (T.Added));
 
    function Image (N : Integer) return String
    is (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Both));
@@ -663,26 +774,37 @@ package body Utf8_Piece_Tables is
         Found = P.Code_Points and then Count_Newlines (Bytes) = P.Newlines;
    end Consistent;
 
+   function Buffer_Length (T : Table; Source : Buffer_Kind) return Natural
+   is (case Source is
+         when Original => SU.Length (T.Original),
+         when Added    => SU.Length (T.Added));
+
+   --  The invariant proper: O(pieces), so it stays affordable on a real
+   --  file.  It still catches the failure mode that matters for Unicode,
+   --  because a piece that begins or ends inside a UTF-8 sequence shows it
+   --  at its own edges -- a first byte that is a continuation byte, or a
+   --  following byte that is one.  Checking that costs two byte reads per
+   --  piece rather than a walk of its whole span.
    function Well_Formed (T : Table) return Boolean is
       Bytes : Natural := 0;
       Count : Natural := 0;
       Lines : Natural := 0;
    begin
       for P of T.Pieces loop
-         case P.Source is
-            when Original =>
-               if P.Start + P.Span - 1 > SU.Length (T.Original) then
-                  return False;
-               end if;
-
-            when Added    =>
-               if P.Start + P.Span - 1 > SU.Length (T.Added) then
-                  return False;
-               end if;
-         end case;
-         if not Consistent (T, P) then
-            return False;
-         end if;
+         declare
+            Limit : constant Natural := Buffer_Length (T, P.Source);
+            Tail  : constant Natural := P.Start + P.Span;
+         begin
+            if Tail - 1 > Limit then
+               return False;                     --  runs past its buffer
+            elsif Is_Continuation (Byte_At (T, P.Source, P.Start)) then
+               return False;                     --  begins mid-sequence
+            elsif Tail <= Limit
+              and then Is_Continuation (Byte_At (T, P.Source, Tail))
+            then
+               return False;                     --  ends mid-sequence
+            end if;
+         end;
          Bytes := @ + P.Span;
          Count := @ + P.Code_Points;
          Lines := @ + P.Newlines;
@@ -692,5 +814,15 @@ package body Utf8_Piece_Tables is
         and then Count = T.Total
         and then Lines = T.Total_Lines;
    end Well_Formed;
+
+   function Audit (T : Table) return Boolean is
+   begin
+      for P of T.Pieces loop
+         if not Consistent (T, P) then
+            return False;
+         end if;
+      end loop;
+      return Well_Formed (T);
+   end Audit;
 
 end Utf8_Piece_Tables;

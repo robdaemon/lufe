@@ -19,7 +19,14 @@ package Utf8_Piece_Tables is
 
    subtype UTF_8_String is Ada.Strings.UTF_Encoding.UTF_8_String;
 
-   function Is_Valid_UTF_8 (Item : UTF_8_String) return Boolean;
+   function First_Invalid_Byte (Item : UTF_8_String) return Natural;
+   --  0 when Item is well-formed UTF-8, otherwise the index of the byte
+   --  where the first malformed sequence starts.  A loader needs the
+   --  position, not just a yes or no: "this is not a text file" is far less
+   --  useful than "byte 4,217 is not valid UTF-8".
+
+   function Is_Valid_UTF_8 (Item : UTF_8_String) return Boolean
+   is (First_Invalid_Byte (Item) = 0);
    --  Rejects truncated sequences, stray continuation bytes, overlong forms,
    --  encoded surrogates and anything above U+10FFFF.  Worth having because
    --  Wide_Wide_Character has 2**31 positions and so can hold values that
@@ -93,9 +100,30 @@ package Utf8_Piece_Tables is
    procedure Line_Bounds
      (T : Table; Position : Positive; First : out Positive; Last : out Natural)
    with
-     Pre  => Position <= Length (T),
+     Pre  => Position <= Length (T) + 1,
      Post =>
-       First <= Position and then Position <= Last and then Last <= Length (T);
+       First <= Position
+       and then Position <= Last + 1
+       and then Last <= Length (T);
+   --  Position = Length + 1 is accepted, because a buffer whose last byte
+   --  is a line break has one more line than it has breaks: an empty one
+   --  the cursor can still sit on. Line_Count counts it, so the two agree.
+   --  There, and for an empty buffer, Last is First - 1.
+
+   generic
+      with procedure Visit (Number : Positive; Line : UTF_8_String);
+   procedure Iterate_Lines
+     (T : Table; From : Positive := 1; To : Positive := Positive'Last);
+   --  Walks the buffer once, handing each line in From .. To to Visit with
+   --  its own bytes, terminator included.
+   --
+   --  Line_Bounds is the wrong primitive for a pass over many lines. It
+   --  turns a code point position into a byte offset by walking the
+   --  enclosing piece from its start, which costs nothing for an all-ASCII
+   --  piece and O(prefix) for any other -- so calling it per line is
+   --  quadratic. On a 1.4 MB file with one accented character per line that
+   --  is about 35 billion steps. Here the byte position is carried forward
+   --  instead and a whole pass is linear.
 
    ---------------------------------------------------------------------------
    --  Cursor movement, by grapheme cluster rather than by code point.
@@ -112,7 +140,21 @@ package Utf8_Piece_Tables is
      Pre  => Position <= Length (T) + 1,
      Post => Previous_Cluster'Result <= Position;
 
+   function Audit (T : Table) return Boolean;
+   --  The exhaustive structural check: walks every byte of every piece and
+   --  recounts its code points and line breaks.  The Type_Invariant does
+   --  deliberately less than this, because an O(text) check on every call
+   --  makes a -gnata build unusable on a real file -- a 1.4 MB buffer takes
+   --  tens of gigabytes of rescanning to segment.  Tests call this instead.
+
    function Piece_Count (T : Table) return Natural;
+
+   function Stored_Bytes (T : Table) return Natural;
+   --  Bytes held in the two buffers, including text that no piece describes
+   --  any more.  This never decreases: deleting text drops a descriptor, it
+   --  does not reclaim storage.  Compare with Byte_Length to see how much of
+   --  what is held is still live.
+
    function Describe (T : Table) return String;
 
 private
