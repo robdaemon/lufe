@@ -1,10 +1,3 @@
---  pt -- open a text file in a piece table and report what is in it.
---
---  This replaces the demo main: it is the loading path an editor actually
---  needs, plus enough reporting to see that the buffer agrees with the
---  file.  Everything it prints comes from the four coordinate systems the
---  table maintains -- bytes, code points, grapheme clusters and lines.
-
 with Ada.Command_Line;  use Ada.Command_Line;
 with Ada.Exceptions;
 with Ada.IO_Exceptions;

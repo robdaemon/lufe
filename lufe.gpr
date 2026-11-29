@@ -8,7 +8,7 @@ project Lufe is
    for Main use ("lufe.adb");
 
    package Compiler is
-      for Default_Switches ("Ada") use Lufe_Config.Ada_Compiler_Switches & "-gnat2022";
+      for Default_Switches ("Ada") use Lufe_Config.Ada_Compiler_Switches;
    end Compiler;
 
    package Binder is
