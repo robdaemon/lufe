@@ -15,6 +15,10 @@ project Lufe is
       for Switches ("Ada") use ("-Es"); --  Symbolic traceback
    end Binder;
 
+   package Linker is
+      for Default_Switches ("Ada") use ("-llua5.5");
+   end Linker;
+
    package Install is
       for Artifacts (".") use ("share");
    end Install;

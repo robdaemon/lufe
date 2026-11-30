@@ -1,14 +1,19 @@
-with Ada.Command_Line;  use Ada.Command_Line;
+with Ada.Command_Line; use Ada.Command_Line;
 with Ada.Exceptions;
 with Ada.IO_Exceptions;
-with Ada.Real_Time;     use Ada.Real_Time;
+with Ada.Real_Time;    use Ada.Real_Time;
 with Ada.Strings.Fixed;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
-with Ada.Text_IO;       use Ada.Text_IO;
+with Ada.Text_IO;      use Ada.Text_IO;
+
+with Lua;
 with Text_Files;
 with Utf8_Piece_Tables; use Utf8_Piece_Tables;
 
 procedure Lufe is
+   use type Lua.Lua_State;
+
+   State : Lua.Lua_State;
 
    package WW renames Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 
@@ -118,6 +123,13 @@ procedure Lufe is
    end Report;
 
 begin
+   State := Lua.New_State;
+
+   Lua.Open_Libraries (State);
+
+   Put ("Lua state = ");
+   Put_Line (State'Image);
+
    if Argument_Count = 0 then
       Put_Line
         (Standard_Error,
@@ -162,6 +174,8 @@ begin
          end if;
       end if;
    end;
+
+   Lua.Close (State);
 
 exception
    when E : Text_Files.Encoding_Error =>
