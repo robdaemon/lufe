@@ -7,11 +7,13 @@ with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Ada.Text_IO;      use Ada.Text_IO;
 
 with Lua;
+with System;
 with Text_Files;
 with Utf8_Piece_Tables; use Utf8_Piece_Tables;
 
 procedure Lufe is
    use type Lua.Lua_State;
+   use type System.Address;
 
    State : Lua.Lua_State;
 
@@ -122,13 +124,23 @@ procedure Lufe is
             else "DIFFERS"));
    end Report;
 
+   Hello_World : constant String := "print('hello world from Lua')";
 begin
    State := Lua.New_State;
-
-   Lua.Open_Libraries (State);
+   if State = Lua.Null_State then
+      Put_Line (Standard_Error, "Unable to initialize the Lua interpreter");
+      Set_Exit_Status (Failure);
+      return;
+   end if;
 
    Put ("Lua state = ");
    Put_Line (State'Image);
+
+   Lua.Open_Libraries (State);
+
+   Lua.Load_String (State, Hello_World);
+
+   Lua.PCall (State);
 
    if Argument_Count = 0 then
       Put_Line

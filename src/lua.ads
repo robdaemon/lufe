@@ -22,6 +22,7 @@ package Lua is
    type Lua_Registry_Index is (Idx_Main_Thread, Idx_Globals);
 
    type Lua_State is new System.Address;
+   Null_State : constant Lua_State := Lua_State (System.Null_Address);
 
    type Lua_User_Data is new System.Address;
    type Lua_Light_User_Data is new System.Address;
@@ -32,6 +33,7 @@ package Lua is
    subtype Lua_Integer is ptrdiff_t;
    subtype Lua_Unsigned is unsigned;
    subtype Lua_K_Context is ptrdiff_t;
+   subtype Lua_Index is Integer;
 
    type Lua_C_Function is access function (State : Lua_State) return Integer;
    type Lua_K_Function is
@@ -101,6 +103,93 @@ package Lua is
      (State : Lua_State; Load : Integer; Preload : Integer);
    procedure Open_Libraries (State : Lua_State);
 
+   --
+   --  Load functions
+   --
+   procedure Load_String (State : Lua_State; Str : String);
+
+   --
+   --  Lua stack functions
+   --
+   procedure Set_Top (State : Lua_State; Index : Lua_Index);
+   --  Set the stack top to this index
+   --  @param State the Lua state
+   --  @param Index the new index
+
+   procedure Push (State : Lua_State);
+   --  Push a nil onto the stack
+   --  @param State the Lua state
+
+   procedure Push (State : Lua_State; Data : Lua_Unsigned);
+   --  Push a Lua unsigned number onto the stack
+   --  @param State the Lua state
+   --  @param Data the unsigned number
+
+   procedure Push (State : Lua_State; Data : Lua_Number);
+   --  Push a Lua number onto the stack
+   --  @param State the Lua state
+   --  @param Data the number
+
+   procedure Push (State : Lua_State; Data : Lua_Integer);
+   --  Push an Integer onto the stack
+   --  @param State the Lua state
+   --  @param Data the number
+
+   procedure Push (State : Lua_State; Data : String);
+   --  Push a String onto the stack
+   --  @param State the Lua state
+   --  @param Data the String
+
+   procedure Push (State : Lua_State; Data : Boolean);
+   --  Push a Boolean onto the stack
+   --  @param State the Lua state
+   --  @param Data the Boolean
+
+   procedure Push (State : Lua_State; Data : Lua_Light_User_Data);
+   --  Push a light userdata onto the stack. Userdata is how you
+   --  represent C values in Lua - it represents a pointer (System.Address)
+   --  @param State the Lua state
+   --  @param Data the userdata (System.Address)
+
+   procedure Pop (State : Lua_State; Num : Integer := -1);
+   --  Pop Num values from the Lua stack
+   --  @param State the Lua state
+   --  @param Num the number of items to pop
+
+   --
+   --  Conversion functions
+   --  These help with exchanging data with Ada
+   --
+   function To_Ada (State : Lua_State; Index : Lua_Index) return Lua_Integer;
+   function To_Ada (State : Lua_State; Index : Lua_Index) return Lua_Number;
+   function To_Ada (State : Lua_State; Index : Lua_Index) return Lua_Unsigned;
+   function To_Ada (State : Lua_State; Index : Lua_Index) return Boolean;
+   function To_Ada (State : Lua_State; Index : Lua_Index) return String;
+   function To_Ada
+     (State : Lua_State; Index : Lua_Index) return Lua_C_Function;
+   function To_Ada (State : Lua_State; Index : Lua_Index) return Lua_User_Data;
+   function To_Ada (State : Lua_State; Index : Lua_Index) return Lua_State;
+
+   --
+   --  Procedure calls
+   --
+
+   function PCall
+     (State                 : Lua_State;
+      Num_Args              : Integer := 0;
+      Num_Results           : Integer := 0;
+      Err_Function          : Integer := 0;
+      Context               : Integer := 0;
+      Continuation_Function : Lua_C_Function := null) return Lua_Status;
+   pragma Import (C, PCall, "lua_pcallk");
+
+   procedure PCall
+     (State                 : Lua_State;
+      Num_Args              : Integer := 0;
+      Num_Results           : Integer := 0;
+      Err_Function          : Integer := 0;
+      Context               : Integer := 0;
+      Continuation_Function : Lua_C_Function := null);
 private
 
    pragma Convention (C, Lua_Status);
@@ -123,4 +212,5 @@ private
    pragma Import (C, Close, "lua_close");
    pragma Import (C, Open_Selected_Libraries, "luaL_openselectedlibs");
 
+   pragma Import (C, Set_Top, "lua_settop");
 end Lua;
